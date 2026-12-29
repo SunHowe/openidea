@@ -1628,8 +1628,15 @@ export function schemeCss(
   // A plugin theme brings its own editor colours: an explicit scheme replaces them even on the same base.
   const el = root === undefined ? (typeof document !== "undefined" ? document.documentElement : null) : root;
   const pluginTheme = !!el?.dataset.pluginTheme && id === setting;
+  const themePalette = el?.dataset.pluginTheme
+    ? contributedScheme(`plugin-scheme:${el.dataset.pluginTheme}`)
+    : undefined;
   if (id !== themeScheme(root) || pluginTheme) {
     const tokens = resolvedSchemeTokens(id, valid, !!el?.hasAttribute("data-red-green"), overrides?.[id]);
+    // An optional language token may exist only in the plugin theme. Clear
+    // it when the explicitly selected scheme relies on the CSS fallback.
+    for (const name of Object.keys(themePalette?.tokens ?? {}))
+      if (name.startsWith("--syn-") && !tokens.has(name)) decls.push([name, "initial"]);
     for (const [k, v] of tokens)
       if (SCHEME_VARS.has(k) || k.startsWith("--syn-")) {
         decls.push([k, v]);
@@ -1652,6 +1659,16 @@ export function schemeCss(
   const useThemePalette = !!el?.hasAttribute("data-red-green") || (!!el?.dataset.pluginTheme && !pluginTheme);
   const builtIn = builtInDefaults(LANGUAGE_DEFAULTS, id, valid, useThemePalette);
   const builtInSql = builtInDefaults(EMBEDDED_SQL_DEFAULTS, id, valid, useThemePalette);
+  // Lua field names share the generic property tag in the lexer, tree-sitter
+  // and LSP layers. Scope the palette once so all three agree, including in
+  // Markdown fences, whether the plugin is the UI theme or just the scheme.
+  const palette = pluginTheme ? contributedScheme(id) : (themePalette ?? contributedScheme(id));
+  if (palette?.tokens["--syn-lua-property"] && !overrides?.[id]?.field?.foreground) {
+    css += languageRule(
+      ['.cm-editor[data-language="Lua"]', '.cm-editor [data-language="Lua"]'],
+      [["--syn-property", "var(--syn-lua-property)"]],
+    );
+  }
   for (const language of Object.values(SCHEME_LANGUAGE_SCOPES)) {
     const own = [
       ...overrideDeclarations(valid[id]?.attributes, language),

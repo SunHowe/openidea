@@ -6,6 +6,7 @@
  */
 import type { Text } from "@codemirror/state";
 import { registerLanguageSemantics, type LanguageSemantics } from "../languages";
+import { streamRanges } from "../streamRanges";
 
 const TYPE_KIND_CLASS: Record<string, string> = {
   interface: "cm-sem-csharp-interface",
@@ -79,7 +80,45 @@ const controlFlowAt = (doc: Text, from: number): boolean => {
 };
 
 const csharpSemantics: LanguageSemantics = {
+  ...streamRanges((name, doc, from, to, mark) => {
+    if (name === "keyword") {
+      const keyword = doc.sliceString(from, to);
+      if (keyword === "using") mark(from, to, "cm-sem-csharp-using");
+      else if (CONTROL_FLOW_KEYWORDS.has(keyword)) mark(from, to, "cm-sem-csharp-control-flow");
+      if (keyword === "using" || keyword === "namespace") {
+        const suffix = doc.sliceString(to, doc.lineAt(to).to);
+        const path = /^\s+([\w.]+)(?=\s*(?:;|\{|$))/.exec(suffix);
+        if (path) {
+          const start = to + path[0].length - path[1]!.length;
+          for (const part of path[1]!.matchAll(/\w+/g))
+            mark(start + part.index, start + part.index + part[0].length, "cm-sem-namespace");
+        }
+      }
+      return;
+    }
+    if (name !== "comment" || doc.sliceString(from, from + 3) !== "///") return;
+    for (const tag of doc.sliceString(from, to).matchAll(/(<\/?)([\w:-]+)(?:\s+[^<>]*?)?(\/?>)/g)) {
+      const start = from + tag.index;
+      const end = start + tag[0].length;
+      mark(start, start + tag[1]!.length, "cm-sem-doc-markup");
+      mark(start + tag[1]!.length, start + tag[1]!.length + tag[2]!.length, "cm-sem-doc-tag");
+      mark(end - tag[3]!.length, end, "cm-sem-doc-markup");
+    }
+  }),
   tokenClasses({ type, classes, from, doc }) {
+    // Roslyn classifies constructor declarations as class references. Only
+    // promote a declaration after modifiers, never a new expression or attribute.
+    if (
+      type === "class" &&
+      classes.includes("cm-sem-type") &&
+      /^[\w@]+\s*\(/.test(doc.sliceString(from, from + 128)) &&
+      /(?:^|[;{}])\s*(?:(?:private|public|protected|internal|unsafe|static|extern)\s+)*$/.test(
+        doc.sliceString(doc.lineAt(from).from, from),
+      )
+    ) {
+      classes.splice(classes.indexOf("cm-sem-type"), 1, "cm-sem-function", "cm-sem-declaration");
+      return;
+    }
     // The predefined types (`int`, `string`, …) colour as keywords, not as the
     // class or struct name they would otherwise take: the generic mapping gave
     // the token the type colour, Roslyn's `defaultLibrary` modifier the builtin

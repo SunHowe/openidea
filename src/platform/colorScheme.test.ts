@@ -1048,6 +1048,21 @@ describe("theme plugin schemes", () => {
   };
   afterEach(() => useContributedSchemes.setState({ schemes: [] }));
 
+  it("scopes a plugin's Lua field colour to Lua in both theme and scheme mode", () => {
+    const root = document.createElement("div");
+    root.dataset.theme = "dark";
+    addContributedScheme({ ...scheme, tokens: { ...scheme.tokens, "--syn-lua-property": "#abcdef" } });
+    const rule = "--syn-property: var(--syn-lua-property) !important";
+    expect(schemeCss(ref, {}, root)).toContain(rule);
+    expect(schemeCss(ref, { [ref]: { field: { foreground: "#112233" } } }, root)).not.toContain(rule);
+    expect(schemeCss("theme-default", {}, root)).not.toContain(rule);
+    root.dataset.pluginTheme = "mi.ayu/ayu-dark";
+    expect(schemeCss("theme-default", {}, root)).toContain('.cm-editor[data-language="Lua"]');
+    expect(schemeCss("theme-default", {}, root)).toContain(rule);
+    expect(schemeCss("dark", {}, root)).not.toContain(rule);
+    expect(schemeCss("dark", {}, root)).toContain("--syn-lua-property: initial !important");
+  });
+
   it("offers a theme's editor colours, not its interface colours", () => {
     expect(isEditorPalette({ "--syn-keyword": "#fff" })).toBe(true);
     expect(isEditorPalette({ "--bg-app": "#fff" })).toBe(false);
