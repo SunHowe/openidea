@@ -1,0 +1,10 @@
+id = "theme-cursor-dark-modern"
+name = "Cursor Dark Modern"
+version = "0.1.0"
+description = "A dark workbench and editor scheme based on Cursor's Default Dark Modern palette, including C# and Lua."
+authors = ["SunHowe"]
+engines.openidea = "^1.25"
+
+[[contributes.themes]]
+path = "themes/cursor-dark-modern.theme.json"
+editor-scheme = "themes/cursor-dark-modern.scheme.json"
