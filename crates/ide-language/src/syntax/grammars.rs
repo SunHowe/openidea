@@ -205,7 +205,7 @@ pub(crate) static SPECS: &[Spec] = &[
         name: "csharp",
         language: tree_sitter_c_sharp::LANGUAGE,
         outline: outline!("csharp"),
-        highlights: None,
+        highlights: Some(Highlights { query: highlights!("csharp"), first_wins: false }),
         fold_nodes: &["preproc_region", "raw_string_literal", "verbatim_string_literal"],
         fold_bodies: NONE,
         imports: &["using_directive"],
@@ -271,7 +271,7 @@ pub(crate) static SPECS: &[Spec] = &[
         name: "lua",
         language: tree_sitter_lua::LANGUAGE,
         outline: outline!("lua"),
-        highlights: None,
+        highlights: Some(Highlights { query: highlights!("lua"), first_wins: false }),
         fold_nodes: &[
             "function_declaration",
             "function_definition",

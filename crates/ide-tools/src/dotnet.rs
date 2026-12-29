@@ -71,6 +71,53 @@ pub fn move_out_of_store(dir: &Path, command: &str) -> Option<PathBuf> {
     }
 }
 
+/// Older installs still launch Roslyn through the SDK shim deep in .store. Keep the outer
+/// DOTNET_ROOT wrapper and only upgrade the exact shim generated for this managed package.
+#[cfg(any(windows, test))]
+pub(super) fn shorten_legacy_roslyn(root: &Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::Write;
+
+    let dir = root.join("roslyn-language-server");
+    let tool = dir.join("tool");
+    let app = dir.join("app");
+    if app.exists() {
+        return Ok(());
+    }
+    let manifest =
+        fs::read(dir.join(super::MANIFEST)).ok().and_then(|b| serde_json::from_slice::<super::Manifest>(&b).ok());
+    if manifest.and_then(|m| m.source).as_deref() != Some("nuget:roslyn-language-server") {
+        return Ok(());
+    }
+    let Some((program, entry)) = executable_program(&tool.join(".store"), "roslyn-language-server", STORE_DEPTH) else {
+        return Ok(());
+    };
+    let host = "BuildHost-net472/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.exe";
+    if entry != "roslyn-language-server.exe" || !program.join(host).is_file() {
+        return Ok(());
+    }
+    let shim = tool.join("roslyn-language-server.cmd");
+    let relative = program.join(&entry);
+    let Ok(relative) = relative.strip_prefix(&tool) else { return Ok(()) };
+    let relative = relative.to_string_lossy().replace('/', "\\");
+    let original = format!("@echo off\r\n\"%~dp0{relative}\" %*\r\n");
+    // Publish a launcher valid on both sides of the rename. A running server can lock the
+    // directory, or the process can exit between the two operations. Retry on the next start.
+    let updated = format!(
+        "@echo off\r\nif not exist \"%~dp0..\\app\\{entry}\" goto store\r\n\
+         \"%~dp0..\\app\\{entry}\" %*\r\nexit /b %errorlevel%\r\n:store\r\n\"%~dp0{relative}\" %*\r\n"
+    );
+    let current = fs::read_to_string(&shim)?;
+    if current == original {
+        let mut tmp = tempfile::NamedTempFile::new_in(&tool)?;
+        tmp.write_all(updated.as_bytes())?;
+        tmp.persist(&shim)?;
+    } else if current != updated {
+        return Ok(());
+    }
+    fs::rename(program, app)
+}
+
 /// `<package>/<version>/<package>.<rid>/<version>/tools/<framework>/<rid>`.
 const STORE_DEPTH: usize = 7;
 
@@ -234,6 +281,47 @@ pub fn pick_tool_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_managed_roslyn_shim_is_shortened_and_can_resume_after_interruption() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("roslyn-language-server");
+        let tool = dir.join("tool");
+        let program = tool.join(".store/roslyn/5/tools/win-x64");
+        let host = "BuildHost-net472/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.exe";
+        fs::create_dir_all(program.join("BuildHost-net472")).unwrap();
+        fs::write(program.join(host), "build host").unwrap();
+        fs::write(program.join("roslyn-language-server.exe"), "server").unwrap();
+        fs::write(
+            program.join("DotnetToolSettings.xml"),
+            r#"<Command Name="roslyn-language-server" EntryPoint="roslyn-language-server.exe" Runner="executable" />"#,
+        )
+        .unwrap();
+        let shim = tool.join("roslyn-language-server.cmd");
+        let original = "@echo off\r\n\"%~dp0.store\\roslyn\\5\\tools\\win-x64\\roslyn-language-server.exe\" %*\r\n";
+        fs::write(&shim, original).unwrap();
+        shorten_legacy_roslyn(root).unwrap();
+        assert!(program.exists());
+        fs::write(dir.join(super::super::MANIFEST), r#"{"source":"nuget:roslyn-language-server"}"#).unwrap();
+        fs::write(&shim, "custom").unwrap();
+        shorten_legacy_roslyn(root).unwrap();
+        assert_eq!(fs::read_to_string(&shim).unwrap(), "custom");
+        assert!(program.exists());
+        fs::write(&shim, original).unwrap();
+        shorten_legacy_roslyn(root).unwrap();
+        let app = dir.join("app");
+        assert!(app.join(host).is_file());
+        let updated = fs::read_to_string(&shim).unwrap();
+        assert!(updated.contains(r#""%~dp0..\app\roslyn-language-server.exe" %*"#));
+        assert!(updated.contains(r#""%~dp0.store\roslyn\5\tools\win-x64\roslyn-language-server.exe" %*"#));
+        fs::rename(&app, &program).unwrap();
+        shorten_legacy_roslyn(root).unwrap();
+        shorten_legacy_roslyn(root).unwrap();
+        assert!(app.join(host).is_file());
+        assert_eq!(fs::read_to_string(&shim).unwrap(), updated);
+    }
 
     #[test]
     fn a_program_in_the_tool_store_moves_to_a_short_path() {

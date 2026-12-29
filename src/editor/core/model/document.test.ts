@@ -241,6 +241,26 @@ describe("DocumentManager + slots", () => {
     }
   });
 
+  it.each([
+    ["Panel.cs", "csharp", "C#"],
+    ["panel.lua", "lua", "Lua"],
+  ])("requests grammar roles alongside the lexer for %s", async (name, language, uiMode) => {
+    const path = "/p/" + name;
+    const { backend, manager, frame } = setup({ [path]: "test" });
+    const open = backend.open.bind(backend);
+    vi.spyOn(backend, "open").mockImplementation(async (file) => ({ ...(await open(file)), language, uiMode }));
+    const highlights = vi.spyOn(backend, "highlights");
+    try {
+      const model = await manager.acquire(path);
+      await model.loadLanguage();
+      await frame();
+      expect(model.language).not.toBeNull();
+      expect(highlights).toHaveBeenCalledWith(model.doc);
+    } finally {
+      manager.stop();
+    }
+  });
+
   it("requests Kotlin declaration highlights while retaining its CodeMirror language", async () => {
     const { backend, manager, frame } = setup({ "/p/Palette.kt": "class Greeter { fun greet() {} }" });
     const highlights = vi.spyOn(backend, "highlights").mockResolvedValue({ kinds: ["function"], data: [20, 25, 0] });

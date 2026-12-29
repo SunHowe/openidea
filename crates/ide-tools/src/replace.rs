@@ -143,6 +143,15 @@ pub fn recover_interrupted_installs(tools_root: &Path) {
             tracing::warn!(tool = name, %error, "cannot recover the interrupted install");
         }
     }
+    #[cfg(windows)]
+    if tools_root.join("roslyn-language-server/tool/roslyn-language-server.cmd").is_file()
+        && !tools_root.join("roslyn-language-server/app").exists()
+        && let Ok(lock) = lock_tool(tools_root, "roslyn-language-server")
+        && lock.0.is_some()
+        && let Err(error) = crate::dotnet::shorten_legacy_roslyn(tools_root)
+    {
+        tracing::warn!(%error, "cannot shorten the managed Roslyn installation");
+    }
     if !removing.is_empty() {
         std::thread::spawn(move || {
             for dir in removing {

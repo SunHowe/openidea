@@ -248,6 +248,7 @@ const SCALA_CAPTURES: &[(&str, Paint)] = {
 
 fn language_captures(lang: &str) -> &'static [(&'static str, Paint)] {
     match lang {
+        "csharp" | "lua" => &[("parameter", Paint::Kind(SyntaxHighlightKind::Parameter))],
         "scala" => SCALA_CAPTURES,
         _ => &[],
     }
@@ -575,6 +576,66 @@ mod tests {
             .chunks(3)
             .map(|t| (String::from_utf16(&units[t[0] as usize..t[1] as usize]).unwrap(), h.kinds[t[2] as usize]))
             .collect()
+    }
+
+    #[test]
+    fn csharp_colours_declarations_and_calls_before_roslyn_loads() {
+        use SyntaxHighlightKind as K;
+        let src = r#"// 🎨 class Fake {}
+[Example]
+class Panel : View {
+    private int count;
+    public string Title { get; set; }
+    public Panel(string title) { Title = title; }
+    public void Show() { this.Title = "Hide()"; ui.Open(Title); }
+}"#;
+        let got = spans("csharp", src);
+        for (name, kind) in [
+            ("Example", K::Attribute),
+            ("Panel", K::Type),
+            ("View", K::Type),
+            ("count", K::Property),
+            ("string", K::Keyword),
+            ("Title", K::Property),
+            ("title", K::Parameter),
+            ("Panel", K::Function),
+            ("Show", K::Function),
+            ("Open", K::FunctionCall),
+        ] {
+            assert!(has(&got, name, kind), "missing {name}: {kind:?} in {got:?}");
+        }
+        assert!(!got.iter().any(|(name, _)| matches!(name.as_str(), "Fake" | "Hide" | "ui")));
+        assert!(!has(&got, "Open", K::Property));
+    }
+
+    #[test]
+    fn lua_distinguishes_method_declarations_calls_and_fields_without_a_server() {
+        use SyntaxHighlightKind as K;
+        let src = r#"-- 🎨 function Fake() end
+local function create(name) return { title = name } end
+function Panel:show(value)
+    self.visible = true
+    self:open(value)
+    ui.draw("self.hidden")
+end
+function Panel.close() end
+local reset = function() end"#;
+        let got = spans("lua", src);
+        for (name, kind) in [
+            ("create", K::Function),
+            ("show", K::Function),
+            ("close", K::Function),
+            ("reset", K::Function),
+            ("value", K::Parameter),
+            ("visible", K::Property),
+            ("title", K::Property),
+            ("open", K::FunctionCall),
+            ("draw", K::FunctionCall),
+        ] {
+            assert!(has(&got, name, kind), "missing {name}: {kind:?} in {got:?}");
+        }
+        assert!(!got.iter().any(|(name, _)| matches!(name.as_str(), "Fake" | "hidden" | "self")));
+        assert!(!has(&got, "close", K::Property) && !has(&got, "draw", K::Property));
     }
 
     #[test]

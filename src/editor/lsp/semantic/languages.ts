@@ -179,6 +179,11 @@ const loaders: Record<string, keyof typeof modules> = {
 const loading = new Map<string, Promise<void>>();
 const attempted = new Set<string>();
 
+/** These servers can answer before indexing and never send a refresh for that document. */
+export function retryInitialTokens(language: string): boolean {
+  return language === "csharp" || language === "lua";
+}
+
 export function registerLanguageSemantics(languages: string | readonly string[], semantics: LanguageSemantics): void {
   for (const language of typeof languages === "string" ? [languages] : languages) {
     const id = language.toLowerCase();

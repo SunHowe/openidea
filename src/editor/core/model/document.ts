@@ -150,11 +150,20 @@ export const HIGHLIGHTS_RETRY_DELAY = 3000;
 export const HIGHLIGHTS_RETRY_MAX = 5;
 /**
  * Languages whose stream mode works from word lists, so the grammar's highlights are drawn
- * over it: Kotlin declaration roles, Shell commands, function names and `local`, F#
+ * over it: C#, Lua and Kotlin declaration roles, Shell commands, function names and `local`, F#
  * functions, types and members, Scala keywords, types and definitions, and Unity YAML
  * headers, document markers, IDs and GUIDs over the YAML mode.
  */
-const GRAMMAR_SUPPLEMENTED = new Set(["kotlin", "scala", "shellscript", "fsharp", "fsharp.signature", "unity-yaml"]);
+const GRAMMAR_SUPPLEMENTED = new Set([
+  "csharp",
+  "lua",
+  "kotlin",
+  "scala",
+  "shellscript",
+  "fsharp",
+  "fsharp.signature",
+  "unity-yaml",
+]);
 function bannerFor(info: DocumentInfo, large = !!info.large): Banner {
   // Virtual documents (library classes) get their own notice from the editor area.
   if (info.uri) return null;

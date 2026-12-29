@@ -27,7 +27,7 @@ import {
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
-import { commands, nextRequestId, type RequestId, type SemanticTokens } from "@/platform/ipc";
+import { commands, IpcError, nextRequestId, type RequestId, type SemanticTokens } from "@/platform/ipc";
 import { editorPrefs } from "@/platform/editorSettings";
 import { debounce, docOf, isUnavailable, lspRequest } from "../lsp";
 import { featureBackoff, onLspRefresh, onServerSettled } from "../availability";
@@ -35,6 +35,7 @@ import {
   ensureLanguageSemantics,
   languageSemantics,
   onLanguageSemanticsChanged,
+  retryInitialTokens,
   type LanguageSemantics,
   type SemanticRange,
   type SemanticToken,
@@ -47,6 +48,7 @@ import { highlightingLevelOf, setHighlightingLevel } from "@/editor/core/cm/loca
 export { languageSemantics } from "./languages";
 
 const semanticBackoff = featureBackoff();
+const STARTUP_RETRIES = [3000, 8000, 20000];
 
 const TYPE_CLASS: Record<string, string> = {
   type: "type",
@@ -355,6 +357,9 @@ function sameTokens(a: SemanticTokens | null, b: SemanticTokens | null): boolean
 const semanticPlugin = ViewPlugin.fromClass(
   class {
     private refresh = debounce(() => void this.run(), 600);
+    private startupTimer?: ReturnType<typeof setTimeout>;
+    private retries = 0;
+    private request = 0;
     private settle = debounce(() => {
       if (!this.destroyed) this.settlePass(this.view.state.doc);
     }, SETTLE_MS);
@@ -860,14 +865,29 @@ const semanticPlugin = ViewPlugin.fromClass(
         ),
       });
     }
+    /** Share one bounded budget across edits. Normal refreshes supersede a pending retry. */
+    private retryStartup(language: string, text: Text) {
+      const delay = STARTUP_RETRIES[this.retries];
+      if (delay === undefined || !text.length || !retryInitialTokens(language)) return;
+      this.startupTimer = setTimeout(() => {
+        if (this.destroyed || this.view.state.doc !== text || highlightingLevelOf(this.view.state) === "none") return;
+        this.retries++;
+        void this.run();
+      }, delay);
+    }
     async run() {
       const view = this.view;
       const doc = docOf(view);
-      if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
+      if (this.destroyed || !doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
+      clearTimeout(this.startupTimer);
+      const request = ++this.request;
       const state = view.state;
       try {
         const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
+        if (this.destroyed || request !== this.request) return;
         if (view.state.doc !== state.doc) return this.refresh();
+        if (tokens?.data.length) this.retries = STARTUP_RETRIES.length;
+        else if (tokens && !tokens.byRange) this.retryStartup(doc.language, state.doc);
         this.cancelRange();
         const wasRanged = this.ranged !== null;
         if (tokens?.byRange) {
@@ -892,7 +912,14 @@ const semanticPlugin = ViewPlugin.fromClass(
           return;
         this.decorate(state.doc, tokens);
       } catch (e) {
+        if (this.destroyed || request !== this.request || view.state.doc !== state.doc) return;
         if (isUnavailable(e)) semanticBackoff.mark(doc.doc);
+        // ide-lsp reports a JSON-RPC request timeout as a protocol error.
+        if (
+          e instanceof IpcError &&
+          (e.kind === "timedOut" || (e.kind === "protocol" && e.message.endsWith(" timed out")))
+        )
+          this.retryStartup(doc.language, state.doc);
       }
     }
     /** Asks for the lines around the viewport that the server hasn't answered yet. */
@@ -935,6 +962,7 @@ const semanticPlugin = ViewPlugin.fromClass(
     }
     destroy() {
       this.destroyed = true;
+      clearTimeout(this.startupTimer);
       this.sliceToken++;
       this.cancelRange();
       this.refresh.cancel();
