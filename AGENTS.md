@@ -5,6 +5,18 @@ Visual style: rounded content islands on a grey frame, low-contrast greys, one c
 Islands Light is the default theme. `src/styles/tokens.css` is the source of truth for colours
 and metrics; `DESIGN.md` and `PRODUCT.md` describe the design system and who the product is for.
 
+## SunHowe fork workflow
+
+These rules take precedence over the upstream PR workflow below.
+
+- Push all OpenIDEA changes directly to `main` in `SunHowe/openidea`. Verify the push URL
+  before pushing. With the `sunhowe` remote, run `git push sunhowe HEAD:refs/heads/main`.
+  Use `l0ng-ai/openidea` only to fetch upstream changes. Never open a PR against it.
+- Keep each plugin developed or ported for this fork in its own GitHub repository.
+  Never commit its source, manifests, assets or build artifacts to OpenIDEA. Keep shared
+  IDE support for plugins in OpenIDEA. Preserve upstream bundled plugins and samples
+  when syncing upstream.
+
 ## Layout
 
 - `crates/ide-*` — backend crates; one domain each. Depend on `ide-core` for shared
